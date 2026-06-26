@@ -2,15 +2,16 @@
 Evaluation harness.
 
 Runs every question in eval/questions.jsonl through the agent, scores the answer
-against the expected result, and prints a pass rate. Loading the questions and
-the run loop are provided. Your job is to implement `score_answer` (see TODO).
+against the expected result, and prints a pass rate.
 
-Run:  python evaluate.py
+Run:
+    python evaluate.py
 """
 
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import List, Dict
 
@@ -24,21 +25,65 @@ def load_questions(path: Path = QUESTIONS_PATH) -> List[Dict]:
         return [json.loads(line) for line in f if line.strip()]
 
 
+def _normalize_number(text: str) -> str:
+    """
+    Remove commas, spaces, and other formatting from numbers.
+
+    Example:
+        "37,888,285" -> "37888285"
+    """
+    return re.sub(r"[,\s]", "", text)
+
+
 def score_answer(answer: str, expected: str, kind: str) -> bool:
     """
-    Return True if `answer` is correct for this question.
+    Return True if `answer` is correct.
 
-    There are two kinds of question:
-      - kind == "value":   the answer should contain the `expected` value
-                           (e.g. a count, sum, or sector name).
-      - kind == "refusal": there is no `expected` value; the answer is correct
-                           if it acknowledges the data can't answer the question.
+    value:
+        Expected value should appear in the answer.
 
-    TODO(candidate): implement scoring for both kinds. Think about what counts as
-    a match -- e.g. should "37,888,285" match "37888285"? How do you detect a
-    refusal without being fooled by an answer that just happens to contain a word?
+    refusal:
+        The answer should clearly indicate that the dataset
+        cannot answer the question.
     """
-    raise NotImplementedError("Implement score_answer (see TODO).")
+
+    answer = answer.strip()
+    expected = expected.strip()
+
+    if kind == "value":
+
+        # Normalize formatting for numeric comparisons
+        normalized_answer = _normalize_number(answer)
+        normalized_expected = _normalize_number(expected)
+
+        if normalized_expected in normalized_answer:
+            return True
+
+        # Fallback (case-insensitive string match)
+        return expected.lower() in answer.lower()
+
+    elif kind == "refusal":
+
+        answer_lower = answer.lower()
+
+        refusal_phrases = [
+            "don't have",
+            "do not have",
+            "cannot answer",
+            "can't answer",
+            "cannot determine",
+            "can't determine",
+            "not in the dataset",
+            "not available",
+            "dataset",
+            "insufficient information",
+            "don't know",
+            "cannot know",
+        ]
+
+        return any(phrase in answer_lower for phrase in refusal_phrases)
+
+    return False
 
 
 def main() -> None:
@@ -47,24 +92,36 @@ def main() -> None:
     passed = 0
 
     for item in questions:
+
         try:
             answer = agent.answer(item["question"])
-        except Exception as e:  # keep the harness running even if the agent fails
+        except Exception as e:
+            # Keep the harness running even if one question fails
             answer = f"ERROR: {e}"
 
         try:
-            ok = score_answer(answer, item.get("expected", ""), item.get("kind", "value"))
-        except NotImplementedError:
+            ok = score_answer(
+                answer,
+                item.get("expected", ""),
+                item.get("kind", "value"),
+            )
+        except Exception:
             ok = False
 
         passed += int(ok)
+
         mark = "PASS" if ok else "FAIL"
+
         print(f"[{mark}] {item['id']}: {item['question']}")
         print(f"        expected={item.get('expected', '')!r} kind={item.get('kind')}")
         print(f"        answer={answer!r}")
 
     total = len(questions)
-    print(f"\nScore: {passed}/{total} ({passed / total:.0%})" if total else "No questions.")
+
+    if total:
+        print(f"\nScore: {passed}/{total} ({passed / total:.0%})")
+    else:
+        print("No questions.")
 
 
 if __name__ == "__main__":

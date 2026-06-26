@@ -108,4 +108,35 @@ simple beats clever and fragile.
 
 ## Production notes
 
-_(Your notes here.)_
+### Swapping `FakeLLM` for a real provider
+
+* Keep the `LLM` interface unchanged so the agent remains independent of the underlying model provider.
+* Implement `RealLLM.complete()` using a provider SDK (for example, OpenAI, Anthropic, Azure OpenAI, or Amazon Bedrock).
+* Select the provider through the existing `LLM_PROVIDER` environment variable rather than modifying the agent code.
+* Normalize provider responses into the same JSON protocol (`{"tool": ...}` or `{"answer": ...}`) so the rest of the application remains unchanged.
+
+### Reliability and monitoring
+
+* Maintain an automated evaluation suite covering both value questions and refusal cases.
+* Log prompts, tool calls, SQL queries, responses, latency, retries, and errors for auditing and debugging.
+* Monitor key metrics such as evaluation pass rate, tool failure rate, response latency, and retry frequency.
+* Restrict database access to read-only queries and validate generated SQL before execution.
+
+### Cost and latency
+
+* The primary sources of cost are LLM API calls and network latency.
+* Reduce costs by caching repeated questions and SQL results where appropriate.
+* Keep prompts concise and limit retries to exceptional situations.
+* Use a smaller or faster model for straightforward analytical queries when accuracy requirements allow.
+
+### Moving from CSV to PostgreSQL
+
+* Replace the in-memory SQLite database with a PostgreSQL connection pool while keeping the `query_data` interface unchanged.
+* Use a read-only database role with least-privilege permissions.
+* Containerize the application with Docker and deploy it behind a lightweight API service.
+* Add CI/CD, structured logging, health checks, and monitoring for production deployments.
+
+### When to add a second agent
+
+For this exercise, a single agent is sufficient because the workflow is simple and consists of one tool. A second agent would only be justified if responsibilities became more complex, such as separating SQL generation from answer verification or adding independent validation and compliance checks before returning responses.
+

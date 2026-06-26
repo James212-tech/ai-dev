@@ -13,14 +13,11 @@ Protocol (what the LLM is told to produce):
         {"tool": "query_data", "sql": "SELECT ..."}
   - To answer, the model replies with ONLY:
         {"answer": "..."}
-
-Your job is to implement the loop in `Agent.answer` (see TODOs).
 """
 
 from __future__ import annotations
 
 import json
-from typing import List
 
 from llm import LLM, Message, get_llm
 from tools import load_programs_db, query_data
@@ -32,9 +29,15 @@ named `programs` with columns:
 
 sector is one of: health, education, energy.
 
-To read the data, reply with ONLY a JSON object: {"tool": "query_data", "sql": "SELECT ..."}
-When you can answer, reply with ONLY: {"answer": "..."}
-If the data cannot answer the question, reply with {"answer": "..."} saying so.
+To read the data, reply with ONLY a JSON object:
+{"tool": "query_data", "sql": "SELECT ..."}
+
+When you can answer, reply with ONLY:
+{"answer": "..."}
+
+If the data cannot answer the question, reply with:
+{"answer": "I don't have that information in the dataset."}
+
 Reply with JSON only -- no extra text.
 """
 
@@ -49,24 +52,98 @@ class Agent:
     def answer(self, question: str) -> str:
         """
         Run the question through the agent loop and return a final answer string.
-
-        TODO(candidate):
-          1. Validate `question` (non-empty string).
-          2. Build the message list (system + user) and loop up to MAX_STEPS:
-               - call self.llm.complete(messages)
-               - parse the JSON reply
-               - if it's a tool call, run query_data(...) and append the result
-                 as a {"role": "tool", "content": <json>} message, then continue
-               - if it's an answer, return it
-          3. Add basic reliability: handle malformed JSON / tool errors, and
-             retry the LLM call once before giving up.
         """
-        raise NotImplementedError("Implement the agent loop (see TODOs).")
+
+        # ------------------------------------------------------------------
+        # 1. Validate input
+        # ------------------------------------------------------------------
+        if not isinstance(question, str) or not question.strip():
+            return "Please provide a non-empty question."
+
+        messages: list[Message] = [
+            {
+                "role": "system",
+                "content": SYSTEM_PROMPT,
+            },
+            {
+                "role": "user",
+                "content": question.strip(),
+            },
+        ]
+
+        retries = 1
+
+        # ------------------------------------------------------------------
+        # 2. Agent loop
+        # ------------------------------------------------------------------
+        for _ in range(MAX_STEPS):
+
+            # Retry malformed JSON once
+            for attempt in range(retries + 1):
+                try:
+                    response = self.llm.complete(messages)
+                    reply = json.loads(response)
+                    break
+                except (json.JSONDecodeError, TypeError, ValueError):
+                    if attempt == retries:
+                        return "Sorry, I couldn't understand the model response."
+            else:
+                return "Sorry, something went wrong."
+
+            # --------------------------------------------------------------
+            # Final answer
+            # --------------------------------------------------------------
+            if "answer" in reply:
+                return reply["answer"]
+
+            # --------------------------------------------------------------
+            # Tool call
+            # --------------------------------------------------------------
+            if reply.get("tool") == "query_data":
+
+                sql = reply.get("sql")
+
+                if not isinstance(sql, str):
+                    return "Invalid tool request."
+
+                try:
+                    rows = query_data(sql, self.con)
+
+                except Exception as e:
+                    return f"Tool error: {e}"
+
+                # Record assistant tool request
+                messages.append(
+                    {
+                        "role": "assistant",
+                        "content": response,
+                    }
+                )
+
+                # Feed tool result back to the LLM
+                messages.append(
+                    {
+                        "role": "tool",
+                        "content": json.dumps(rows),
+                    }
+                )
+
+                continue
+
+            # Unknown JSON format
+            return "Unexpected response from the language model."
+
+        return "Sorry, I couldn't complete the request within the allowed number of steps."
 
 
 if __name__ == "__main__":
     import sys
 
     agent = Agent()
-    q = " ".join(sys.argv[1:]) or "How many programs are in the education sector?"
-    print(agent.answer(q))
+
+    question = (
+        " ".join(sys.argv[1:])
+        or "How many programs are in the education sector?"
+    )
+
+    print(agent.answer(question))
